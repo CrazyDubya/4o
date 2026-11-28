@@ -4,9 +4,12 @@ from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from datetime import datetime, timezone
 import argparse
+import html
 import json
 import os
+import posixpath
 from hashlib import sha256
+from urllib.parse import unquote, urlsplit
 
 
 class OfflineHandler(SimpleHTTPRequestHandler):
@@ -24,6 +27,19 @@ class OfflineHandler(SimpleHTTPRequestHandler):
     manifest: dict[str, dict]
     session_limit: int | None
     session_start: datetime
+
+    def _site_domain(self) -> str:
+        """Domain directory for /pages/<domain>/..., or '' for other paths.
+
+        Uses the same decoding the file lookup uses (percent-decoding, query
+        stripped, dot segments collapsed), so the policy check and the file
+        that is served always agree.
+        """
+        raw = unquote(urlsplit(self.path).path)
+        parts = [p for p in posixpath.normpath(raw).split('/') if p]
+        if len(parts) >= 2 and parts[0] == 'pages':
+            return parts[1]
+        return ''
 
     def _verify_hash(self, file_path: Path) -> bool:
         rel = str(file_path.relative_to(Path.cwd()))
@@ -57,11 +73,7 @@ class OfflineHandler(SimpleHTTPRequestHandler):
                 self._log_access()
                 return
         path = self.translate_path(self.path)
-        domain = (
-            Path(self.path).parts[1]
-            if self.path.startswith('/pages/') and len(Path(self.path).parts) > 1
-            else ''
-        )
+        domain = self._site_domain()
         if domain in self.blocked_domains:
             self.send_response(403)
             self.end_headers()
@@ -86,7 +98,7 @@ class OfflineHandler(SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-type", "text/html; charset=utf-8")
             self.end_headers()
-            msg = self.placeholder.format(path=self.path)
+            msg = self.placeholder.format(path=html.escape(self.path))
             self.wfile.write(msg.encode("utf-8"))
         self._log_access()
 
